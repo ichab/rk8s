@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rust 代码知识图谱助力 Fuzz Target 生成 —— 需求差距分析</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --ink: #1a1d24;
+    --muted: #5b6472;
+    --line: #e3e6ea;
+    --have: #1a7f37;
+    --have-bg: #e6f4ea;
+    --gap: #b54708;
+    --gap-bg: #fef0e6;
+    --add: #1d4ed8;
+    --add-bg: #e8effc;
+    --accent: #0f766e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 80px;
+    background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    line-height: 1.65; font-size: 14px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: .5px; }
+  .subtitle { color: var(--muted); margin: 0 0 28px; font-size: 13px; }
+  h2 { font-size: 19px; margin: 44px 0 10px; padding-left: 10px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 15px; margin: 22px 0 8px; color: #334; }
+
+  .flow {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px 20px; margin-bottom: 8px;
+  }
+  .flow ol { margin: 10px 0 0; padding-left: 20px; }
+  .flow li { margin: 6px 0; }
+  .flow .tag { color: var(--accent); font-weight: 600; }
+  .flow code { background: #f0f2f5; padding: 1px 6px; border-radius: 4px; font-size: 12.5px; }
+
+  .note {
+    background: #fff8ec; border: 1px solid #f0e0c0; border-radius: 10px;
+    padding: 12px 16px; margin: 14px 0; color: #6b4a00; font-size: 13px;
+  }
+  .note b { color: #8a5a00; }
+
+  .intro {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 20px; margin: 12px 0; color: #333;
+  }
+  .intro p { margin: 6px 0; }
+
+  table {
+    width: 100%; border-collapse: collapse; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+    font-size: 13px; margin: 10px 0 20px;
+  }
+  thead th {
+    background: #1f2733; color: #fff; text-align: left; padding: 11px 13px;
+    font-weight: 600; font-size: 13px; white-space: nowrap;
+  }
+  thead th:first-child { width: 16%; }
+  thead th:nth-child(2) { width: 40%; }
+  thead th:nth-child(3) { width: 44%; }
+  tbody td {
+    padding: 12px 13px; border-top: 1px solid var(--line); vertical-align: top;
+  }
+  tbody tr:nth-child(even) { background: #fafbfc; }
+  tbody tr:hover { background: #f4f7fb; }
+  .it { font-weight: 600; color: #0f2a4a; }
+  tr.grp td { background: #eaf2f1; color: #0f5f58; font-weight: 700; padding: 7px 13px; }
+  .it .idx { color: var(--accent); font-weight: 700; }
+
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 10px;
+    font-size: 11.5px; font-weight: 600; margin-right: 4px; white-space: nowrap;
+  }
+  .have { background: var(--have-bg); color: var(--have); }
+  .gap  { background: var(--gap-bg);  color: var(--gap); }
+  .add  { background: var(--add-bg);  color: var(--add); }
+  .out  { background: #eef0f3; color: #5b6472; }
+
+  .block { margin: 3px 0; }
+  .ref { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .ref code { background: #f0f2f5; padding: 1px 5px; border-radius: 3px; font-size: 11.5px; }
+  .src { color: #555; font-size: 12px; }
+  .src i { color: #888; }
+
+  .legend { margin: 8px 0 4px; font-size: 12.5px; color: var(--muted); }
+  .legend .badge { margin: 0 3px; }
+
+  ul { margin: 4px 0 4px 18px; padding: 0; }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ======================= 流程 ======================= -->
+<h2>一、RULF、RPG 这类面向 Rust 库的自动化 fuzz target 生成流程</h2>
+<div class="flow">
+  <ol>
+    <li><span class="tag">提取候选 API。</span>分析目标 Rust 库，收集库对外提供的公开函数和方法，提取其参数、接收者和返回类型等信息。<code>RULF</code>、<code>RPG</code> 都利用 <code>rustdoc</code> 获取公开 API 信息。</li>
+    <li><span class="tag">分析 API 之间的依赖关系。</span>判断哪些参数可以由 fuzz 输入直接构造，哪些需要由其他 API 的返回值提供。例如，<code>encode(&amp;Image)</code> 需要一个 <code>Image</code>，而 <code>decode(bytes)</code> 可以产生 <code>Image</code>，两者就形成了一种可用于生成 target 的依赖关系。</li>
+    <li><span class="tag">生成并选择 API 调用序列。</span>沿依赖关系组合出能够调用目标 API 的序列，例如先调用 <code>decode</code>，再把结果传给 <code>encode</code>。工具从候选序列中进行选择，考虑能覆盖哪些 API、能覆盖哪些 API 间的依赖，以及序列是否冗余。<code>RPG</code> 还会优先为实现中含 <code>unsafe</code> 的 API 构造调用序列。</li>
+    <li><span class="tag">合成并验证 fuzz target。</span>将选中的序列转换为测试代码，让它接收 fuzzer 提供的字节、构造所需参数并调用库 API。生成的 target 经编译和运行验证后，即可交给 fuzz 引擎反复执行。</li>
+  </ol>
+</div>
+
+<!-- ======================= A 表 ======================= -->
+<h2>二、有助于 Fuzz Target 生成的信息</h2>
+
+<div class="intro">
+  <p>这类信息可以分为两个方面：</p>
+  <ul>
+    <li><b>筛选测试目标。</b>下游利用图谱提供的公开 API、调用关系、测试入口和 unsafe 位置等信息，判断哪些 API 或调用序列可生成 target。</li>
+    <li><b>帮助生成 target 代码。</b>给定目标 API，图谱提供函数签名、类型定义、泛型与 trait 约束，帮助生成器构造参数和接收者，将 fuzz 输入传入目标调用，这部分内容在图谱中已经有所体现了。其他：当前项目中的调用示例，API 文档中的安全前提和预期 panic 条件等。</li>
+  </ul>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>信息 / 指标类型</th>
+      <th>解释与选取依据</th>
+      <th>需要新增的查询功能（对应需求清单条目）</th>
+    </tr>
+  </thead>
+  <tbody>
+
+    <tr class="grp"><td colspan="3">单个 API</td></tr>
+
+    <!-- A1 测试覆盖 -->
+    <tr>
+      <td class="it"><span class="idx">A1</span> 测试覆盖情况<br><span class="src">缺少测试 / 已有 fuzz target 覆盖 / 行覆盖率低</span></td>
+      <td>
+        <div class="block">没有测试覆盖到的 API 更可能残留缺陷。<code>OSS-Fuzz-gen</code> 的核心选择标准之一就是「可达复杂度高但运行时覆盖率低」的函数。</div>
+        <div class="block">已被现有 fuzz target 覆盖过的 API，再写新 target 边际收益低。<code>OSS-Fuzz-gen</code> 专门选「未被覆盖」的函数生成新 target，避免重复。</div>
+        <div class="block">但「被测试调用到」不等于「覆盖充分」：一个函数可能只有一条分支被测试执行过。<code>cargo-llvm-cov</code> 能给出单元测试的<b>行覆盖率</b>（以及区域、函数覆盖率），<code>cargo fuzz coverage</code> 能给出已有 fuzz target 的覆盖情况，反映函数内部有多少代码真正被执行过。
+      </td>
+      <td>
+        <div class="block"><b>新增查询</b></div>
+        <ul>
+          <li><b>覆盖查询</b>：给定函数 f，返回能覆盖到它的测试用例和 fuzz target 列表（含调用路径），并返回 f 的已覆盖行数 / 总行数（来自导入的 <code>cargo-llvm-cov</code>、<code>cargo fuzz coverage</code> 数据）。</li>
+        </ul>
+        <div class="block"><b>配套图谱修改</b>：① 识别 cargo-fuzz 的 bin target，为 fuzz target 入口函数加 <code>is_fuzz_target</code> 标记（类比 <code>is_test</code>）；② 新增覆盖数据导入：按文件路径和源码行范围关联到函数，记录已覆盖行数、总行数、来源、源码版本，与快照不一致时标记过期。</div>
+        <div class="ref">对应条目：<code>A表 Workspace与Crate识别</code>、<code>A表 源码状态识别与追溯</code>；<code>C表 FunctionDefinition(is_test，加 is_fuzz_target)</code>、<code>C表 CALLS</code>；<code>B表 调用者查询</code></div>
+      </td>
+    </tr>
+
+    <!-- A2 复杂度 -->
+    <tr>
+      <td class="it"><span class="idx">A2</span> 复杂度<br><span class="src">圈复杂度 / 语句数 / 分支数</span></td>
+      <td>
+        <div class="block"><code>FuzzIntrospector</code> 用「圈复杂度」为 target 排序，开发者在“项目函数总览”里，按累计圈复杂度从高到低排列库函数，从中寻找值得编写 fuzz target 的候选入口。</div>
+      </td>
+      <td>
+        <div class="block"><b>新增查询</b></div>
+        <ul>
+          <li><b>复杂度查询</b>：返回函数（或一组函数）的圈复杂度、语句数、分支数等数值，供下游排序。</li>
+        </ul>
+        <div class="block"><b>配套图谱修改</b>：在 FunctionDefinition / Method 上增加复杂度派生属性（作为查询返回值的来源），从语法树统计，不依赖 MIR。</div>
+        <div class="ref">对应条目：<code>C表 FunctionDefinition / Method</code>（加属性）</div>
+      </td>
+    </tr>
+
+    <!-- A3 可达代码量 -->
+    <tr>
+      <td class="it"><span class="idx">A3</span> 可达代码量<br><span class="src">调用图可达性 / 传递闭包</span></td>
+      <td>
+        <div class="block">一个 target 能测到的代码上限就是它的可达代码。<code>FuzzIntrospector</code> 报告「每个入口函数可达的函数数量 / 累计复杂度」，据此推荐 target。</div>
+      </td>
+      <td>
+        <div class="block"><b>新增查询</b></div>
+        <ul>
+          <li><b>可达性统计查询</b>：给定入口 f，返回其传递闭包内的函数数、累计复杂度；可叠加「是否被测试覆盖」过滤，得到「可达但未覆盖」的函数清单。</li>
+        </ul>
+        <div class="block"><b>配套图谱修改</b>：无（<code>CALLS</code> 已具备，复用「上下游展开」）。</div>
+        <div class="ref">对应条目：<code>C表 CALLS</code>；<code>B表 上下游展开</code>、<code>B表 从A到B调用链</code></div>
+      </td>
+    </tr>
+
+    <!-- A4 unsafe 相关 --> 
+    <tr>
+      <td class="it"><span class="idx">A4</span> unsafe 相关<br><span class="src">自身含 unsafe 块 / 可达 unsafe 代码 / unsafe fn</span></td>
+      <td>
+        <div class="block"><code>RPG</code>（ICSE'24）优先为 unsafe 相关的 API 构造调用序列：为这些 API 反向寻找能提供参数的前序 API，把构造出的序列加入搜索起点；论文的消融实验专门对比了去掉这一策略的版本。</div>
+      </td>
+      <td>
+        <div class="block"><b>新增查询</b></div>
+        <ul>
+          <li><b>可达 unsafe 查询</b>：给定入口 f，返回沿调用图可达的 unsafe 块、unsafe fn，以及到达它们的调用路径。</li>
+        </ul>
+        <div class="block"><b>配套图谱修改</b>：明确 FunctionDefinition / Method / Impl 的 <code>is_unsafe</code> 属性（当前「修饰信息」是否含 unsafe 未写明）。</div>
+        <div class="ref">对应条目：<code>C表 UnsafeBlock / FunctionDefinition / Method / Impl</code>；<code>B表 显式Unsafe块定位</code></div>
+      </td>
+    </tr>
+
+    <tr class="grp"><td colspan="3">调用序列</td></tr>
+
+    <!-- A5 API 依赖关系覆盖 -->
+    <tr>
+      <td class="it"><span class="idx">A5</span> API 依赖关系覆盖<br><span class="src">调用序列中尚未测试过的参数传递关系</span></td>
+      <td>
+        <div class="block">一个 API 的返回值作为另一个 API 的参数，构成一条依赖关系（如构造对象后再修改、再借用）。这类跨 API 的交互单测单个函数时测不到。</div>
+        <div class="block"><code>RULF</code>（ASE'21）在两条候选序列覆盖相同数量的新 API 时，优先保留覆盖更多新依赖边的序列；<code>RPG</code>（ICSE'24）以「API 依赖覆盖率」衡量生成结果，即生成的序列覆盖了依赖图中多大比例的依赖关系。</div>
+        <div class="block">据此，下一组值得生成的调用序列，是能补上<b>尚未被测试或已有 fuzz target 覆盖的依赖关系</b>的序列。</div>
+      </td>
+      <td>
+        <div class="block"><b>新增查询</b></div>
+        <ul>
+          <li><b>API 依赖图查询</b>：给定 Crate，返回公开 API 之间按类型匹配的依赖边（生产者 → 消费者、参数序号、类型）。</li>
+          <li><b>调用序列查询</b>：给定测试用例或 fuzz target，按源码顺序返回其中对公开 API 的调用序列（site_id、位置）。</li>
+        </ul>
+        <div class="block"><b>配套图谱修改</b>：返回类型建 <code>TYPE_REF</code>（用于按类型匹配生产者与消费者）。精确判断「依赖关系是否已被覆盖」需靠 <code>DATA_FLOW</code>（P2）才知道测试里返回值是否传给实参，仅用 <code>CALLS</code> 只能得到调用顺序。</div>
+        <div class="ref">对应条目：<code>C表 TYPE_REF(返回类型) / CALLS / DATA_FLOW</code>；<code>B表 类型使用与约束依赖</code>、<code>B表 被调用者与未解析调用</code></div>
+      </td>
+    </tr>
+
+  </tbody>
+</table>
+
+</div>
+</body>
+</html>
